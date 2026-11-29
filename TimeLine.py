@@ -1,5 +1,5 @@
 """
-Test github commit
+Test github commit - add this as a change
 Scrollable Timeline - CustomTkinter, Tkinter
 
 Features
@@ -65,6 +65,7 @@ class Event:
     title: str
     from_day: str        # ISO date string
     to_day: str          # ISO date string
+    timeline: str = ""
     description: str = ""
     color: str = "Blue"
 
@@ -101,28 +102,32 @@ class EventDialog(ctk.CTkToplevel):
 
         pad = {"padx": 20, "sticky": "ew"}
 
-        ctk.CTkLabel(self, text="Title").grid(row=0, column=0, pady=(18, 2), sticky="w", padx=20)
+        ctk.CTkLabel(self, text="Title").grid(row=0, column=0, pady=(12, 2), sticky="w", padx=20)
         self.title_entry = ctk.CTkEntry(self, placeholder_text="e.g. Project kickoff")
-        self.title_entry.grid(row=1, column=0, **pad)
+        self.title_entry.grid(row=1, columnspan=2, **pad)
 
-        ctk.CTkLabel(self, text="From Date (YYYY-MM-DD)").grid(row=2, column=0, pady=(12, 2), sticky="w", padx=20)
+        ctk.CTkLabel(self, text="From Date (YYYY-MM-DD)").grid(row=4, column=0, pady=(12, 2), sticky="ew", padx=20)
         self.from_date_entry = ctk.CTkEntry(self)
-        self.from_date_entry.grid(row=3, column=0, **pad)
+        self.from_date_entry.grid(row=5, column=0,padx=20, sticky="ew")
 
-        ctk.CTkLabel(self, text="To Date (YYYY-MM-DD)").grid(row=4, column=0, pady=(12, 2), sticky="w", padx=20)
+        ctk.CTkLabel(self, text="To Date   (YYYY-MM-DD)").grid(row=4, column=1, pady=(12, 2), sticky="ew", padx=20)
         self.to_date_entry = ctk.CTkEntry(self)
-        self.to_date_entry.grid(row=5, column=0, **pad)
-
-        ctk.CTkLabel(self, text="Description").grid(row=6, column=0, pady=(12, 2), sticky="w", padx=20)
+        self.to_date_entry.grid(row=5, column=1,padx=20, sticky="ew")
+        
+        ctk.CTkLabel(self, text="Timeline").grid(row=6, column=0, pady=(12, 2), sticky="w", padx=20)
+        self.timeline_entry = ctk.CTkEntry(self)
+        self.timeline_entry.grid(row=7, columnspan=2, **pad)
+        
+        ctk.CTkLabel(self, text="Description").grid(row=8, column=0, pady=(12, 2), sticky="w", padx=20)
         self.desc_box = ctk.CTkTextbox(self, height=80)
-        self.desc_box.grid(row=7, column=0, **pad)
+        self.desc_box.grid(row=9, columnspan=2, **pad)
 
-        ctk.CTkLabel(self, text="Colour").grid(row=8, column=0, pady=(12, 2), sticky="w", padx=20)
+        ctk.CTkLabel(self, text="Colour").grid(row=10, column=0, pady=(12, 2), sticky="w", padx=20)
         self.color_menu = ctk.CTkOptionMenu(self, values=list(COLORS))
-        self.color_menu.grid(row=9, column=0, **pad)
+        self.color_menu.grid(row=11, columnspan=2, **pad)
 
         btns = ctk.CTkFrame(self, fg_color="transparent")
-        btns.grid(row=10, column=0, pady=18, padx=20, sticky="ew")
+        btns.grid(row=12, column=0, pady=18, padx=20, sticky="ew")
         btns.columnconfigure((0, 1, 2), weight=1)
 
         ctk.CTkButton(btns, text="Save", command=self._save).grid(row=0, column=0, padx=3, sticky="ew")
@@ -137,6 +142,7 @@ class EventDialog(ctk.CTkToplevel):
             self.title_entry.insert(0, event.title)
             self.from_date_entry.insert(0, event.from_day)
             self.to_date_entry.insert(0, event.to_day)
+            self.timeline_entry.insert(0, event.timeline)
             self.desc_box.insert("1.0", event.description)
             self.color_menu.set(event.color)
         else:
@@ -186,6 +192,7 @@ class EventDialog(ctk.CTkToplevel):
             title,
             from_day.strftime(DATE_FMT),
             to_day.strftime(DATE_FMT),
+            self.timeline_entry.get().strip(),
             self.desc_box.get("1.0", "end").strip(),
             self.color_menu.get(),
         )
@@ -228,17 +235,46 @@ class TimelineApp(ctk.CTk):
         bar = ctk.CTkFrame(self, corner_radius=0)
         bar.grid(row=0, column=0, sticky="ew")
 
+        try:
+            with open(TL_FILE, encoding="utf-8") as f:
+                data = json.load(f)
+                #return [Event(**item) for item in json.load(f)]
+        except (OSError, ValueError, TypeError):
+            return
+
+        self.toolbar = bar
+        list_items = tuple(row["title"] for row in data)
+        #items = [str(item) for item in data]
+        combo = ctk.CTkComboBox(self.toolbar, values=list_items, width=180)
+        
+#        if hasattr(self, "timeline_combo"):
+#            self.timeline_combo.configure(values=list_items)
+#            combo.pack(side="left", padx=100)
+#        else:
+#            self.timeline_combo = ctk.CTkComboBox(self.toolbar, values=list_items, width=180)
+#            self.timeline_combo.pack(side="left", padx=100)
+
         ctk.CTkButton(bar, text="+ Add Event", width=110,
                       command=lambda: self.open_dialog()).pack(side="left", padx=10, pady=10)
-        ctk.CTkButton(bar, text="Timelines", width=70, fg_color="gray40", hover_color="gray30",      
-                      command=self.load_TimelineList).pack(side="left", padx=4) 
+
+#        ctk.CTkButton(bar, text="Timelines", width=70, fg_color="gray40", hover_color="gray30",      
+#                      command=self.load_TimelineList).pack(side="left", padx=4) 
+
+        if hasattr(self, "timeline_combo"):
+            self.timeline_combo.configure(values=list_items)
+            combo.pack(side="left", padx=100)
+        else:
+            self.timeline_combo = ctk.CTkComboBox(self.toolbar, values=list_items, width=180)
+            self.timeline_combo.pack(side="left", padx=100)
+#        ctk.CTkComboBox(bar, values=list_items, width=180)
+
         ctk.CTkButton(bar, text="Today", width=70, fg_color="gray40", hover_color="gray30",
                       command=lambda: self.scroll_to_date(date.today())).pack(side="right", padx=4)
                       #command=lambda: self.scroll_to_date(date.today())).pack(side="left", padx=4)
         ctk.CTkButton(bar, text="-", width=36, fg_color="gray40", hover_color="gray30",
-                      command=lambda: self.zoom(1 / 1.3)).pack(side="left", padx=(16, 2))
+                      command=lambda: self.zoom(1 / 1.3)).pack(side="right", padx=(2))
         ctk.CTkButton(bar, text="+", width=36, fg_color="gray40", hover_color="gray30",
-                      command=lambda: self.zoom(1.3)).pack(side="left", padx=2)
+                      command=lambda: self.zoom(1.3)).pack(side="right", padx=(16,2))
 
         self.hint = ctk.CTkLabel(bar, text="Double-click the timeline to add an event  |  "
                                            "Click an event to edit  |  Ctrl+Wheel to zoom",
@@ -288,6 +324,7 @@ class TimelineApp(ctk.CTk):
             end = max(end, max(e.date for e in self.events) + timedelta(days=30))
         self.range_start, self.range_end = start, end
 
+    """
     def load_TimelineList(self):
         try:
             with open(TL_FILE, encoding="utf-8") as f:
@@ -301,13 +338,14 @@ class TimelineApp(ctk.CTk):
         list_items = tuple(row["title"] for row in data)
         #items = [str(item) for item in data]
         combo = ctk.CTkComboBox(self.toolbar, values=list_items, width=180)
-        #combo.pack(side="left", padx=4)
+        
         if hasattr(self, "timeline_combo"):
             self.timeline_combo.configure(values=list_items)
+            combo.pack(side="left", padx=100)
         else:
             self.timeline_combo = ctk.CTkComboBox(self.toolbar, values=list_items, width=180)
-            self.timeline_combo.pack(side="left", padx=4)
-
+            self.timeline_combo.pack(side="left", padx=100)
+    """
     def redraw(self):
         c = self.canvas
         pal = self._palette()
@@ -465,16 +503,17 @@ class TimelineApp(ctk.CTk):
         EventDialog(self, on_save=self._save_event, on_delete=self._delete_event,
                     event=event, default_day=default_day)
 
-    def _save_event(self, existing, title, from_day, to_day, description, color):
+    def _save_event(self, existing, title, from_day, to_day, timeline, description, color):
         if existing:
             existing.title = title
             existing.from_day = from_day
             existing.to_day = to_day
+            existing.timeline = timeline
             existing.description = description
             existing.color = color
         else:
             new_id = max((e.id for e in self.events), default=0) + 1
-            self.events.append(Event(new_id, title, from_day, to_day, description, color))
+            self.events.append(Event(new_id, title, from_day, to_day, timeline, description, color))
         self._persist()
         self.redraw()
 
