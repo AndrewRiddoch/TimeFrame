@@ -214,7 +214,9 @@ class TimelineApp(ctk.CTk):
         self.geometry("1100x620")
         self.minsize(700, 480)
 
+        self._all_events: list[Event] = []
         self.events: list[Event] = []
+        self.current_timeline = "Default"
         self.px_per_day = 40.0
         self.range_start = date.today() - timedelta(days=30)
         self.range_end = date.today() + timedelta(days=180)
@@ -224,10 +226,35 @@ class TimelineApp(ctk.CTk):
 
         self._build_ui()
         self._load()
+        self._refresh_timeline_combo()
         self.redraw()
         self.after(100, self.scroll_to_date, date.today())
 
     # ----------------------------------------------------------------- UI --
+    def _refresh_timeline_combo(self):
+        # Unique timeline names (set), sorted, as a tuple. The current one is included
+        # so a brand-new, still-empty timeline stays in the list.
+        list_items = tuple(sorted({e.timeline for e in self._all_events} | {self.current_timeline}))
+
+        if hasattr(self, "timeline_combo"):
+            # Already built: just update the entries
+            self.timeline_combo.configure(values=list_items)
+        else:
+            # First call: create and place the box once
+            self.timeline_combo = ctk.CTkComboBox(self.toolbar, values=list_items, width=180,
+                                              command=self._on_timeline_change)
+            self.timeline_combo.pack(side="left", padx=(16, 2))
+
+        self.timeline_combo.set(self.current_timeline)   # show the active timeline
+
+
+    def _on_timeline_change(self, choice):
+        self.current_timeline = choice
+        self.events = [e for e in self._all_events if e.timeline == choice]
+        self._refresh_timeline_combo()
+        self.redraw()
+        self.scroll_to_date(date.today())
+
     def _build_ui(self):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
@@ -264,7 +291,7 @@ class TimelineApp(ctk.CTk):
             self.timeline_combo.configure(values=list_items)
             combo.pack(side="left", padx=100)
         else:
-            self.timeline_combo = ctk.CTkComboBox(self.toolbar, values=list_items, width=180)
+            self.timeline_combo = ctk.CTkComboBox(self.toolbar, values=list_items, width=180, command=self._on_timeline_change)
             self.timeline_combo.pack(side="left", padx=100)
 #        ctk.CTkComboBox(bar, values=list_items, width=180)
 
@@ -504,6 +531,7 @@ class TimelineApp(ctk.CTk):
                     event=event, default_day=default_day)
 
     def _save_event(self, existing, title, from_day, to_day, timeline, description, color):
+        timeline = timeline or self.current_timeline
         if existing:
             existing.title = title
             existing.from_day = from_day
@@ -512,13 +540,17 @@ class TimelineApp(ctk.CTk):
             existing.description = description
             existing.color = color
         else:
-            new_id = max((e.id for e in self.events), default=0) + 1
-            self.events.append(Event(new_id, title, from_day, to_day, timeline, description, color))
+            new_id = max((e.id for e in self._all_events), default=0) + 1
+            self._all_events.append(Event(new_id, title, from_day, to_day, timeline, description, color))
+        self.current_timeline = timeline
+        self.events = [e for e in self._all_events if e.timeline == self.current_timeline]
+        self._refresh_timeline_combo()
         self._persist()
         self.redraw()
 
     def _delete_event(self, ev):
-        self.events = [e for e in self.events if e.id != ev.id]
+        self._all_events = [e for e in self._all_events if e.id != ev.id]
+        self.events = [e for e in self._all_events if e.timeline == self.current_timeline]
         self._persist()
         self.redraw()
 
@@ -526,18 +558,29 @@ class TimelineApp(ctk.CTk):
     def _persist(self):
         try:
             with open(SAVE_FILE, "w", encoding="utf-8") as f:
-                json.dump([asdict(e) for e in self.events], f, indent=2)
+                json.dump([asdict(e) for e in self._all_events], f, indent=2)
         except OSError as exc:
             messagebox.showerror("Save failed", str(exc))
 
     def _load(self):
-        if not os.path.exists(SAVE_FILE):
-            return
-        try:
-            with open(SAVE_FILE, encoding="utf-8") as f:
-                self.events = [Event(**item) for item in json.load(f)]
-        except (OSError, ValueError, TypeError):
-            self.events = []
+        if os.path.exists(SAVE_FILE):
+            try:
+                with open(SAVE_FILE, encoding="utf-8") as f:
+                    self._all_events = [Event(**item) for item in json.load(f)]
+            except (OSError, ValueError, TypeError):
+                self._all_events = []
+
+        for event in self._all_events:
+            if not event.timeline:
+                event.timeline = "Default"
+
+        if self._all_events:
+            self.current_timeline = self._all_events[0].timeline
+        else:
+            timeline_values = self.timeline_combo.cget("values")
+            self.current_timeline = timeline_values[0] if timeline_values else "Default"
+
+        self.events = [e for e in self._all_events if e.timeline == self.current_timeline]
 
 
 if __name__ == "__main__":
