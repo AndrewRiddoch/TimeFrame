@@ -1,0 +1,20 @@
+[
+  {
+    "id": 1,
+    "title": "NewTimeline",
+    "description": "Test Timeline 1",
+    "color": "Blue"
+  },
+  {
+    "id": 2,
+    "title": "Second Timeline",
+    "description": "Test Timeline 2",
+    "color": "Blue"
+  },
+  {
+    "id": 3,
+    "title": "Third Timeline",
+    "description": "Test Timeline 3",
+    "color": "Blue"
+  }
+]

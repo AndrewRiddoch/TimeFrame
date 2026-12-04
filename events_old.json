@@ -1,0 +1,34 @@
+[
+  {
+    "id": 1,
+    "title": "NewTest",
+    "from_day": "2026-11-11",
+    "to_day": "2026-11-15",
+    "description": "Test date range",
+    "color": "Blue"
+  },
+  {
+    "id": 2,
+    "title": "Second Event",
+    "from_day": "2026-11-11",
+    "to_day": "2026-11-16",
+    "description": "",
+    "color": "Blue"
+  },
+  {
+    "id": 3,
+    "title": "Third Event",
+    "from_day": "2026-11-11",
+    "to_day": "2026-11-12",
+    "description": "",
+    "color": "Blue"
+  },
+  {
+    "id": 4,
+    "title": "4th Event",
+    "from_day": "2026-11-19",
+    "to_day": "2026-11-19",
+    "description": "",
+    "color": "Blue"
+  }
+]
