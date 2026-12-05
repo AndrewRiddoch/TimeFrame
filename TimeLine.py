@@ -14,6 +14,7 @@ Install:  pip install customtkinter
 Run:      python timeline_app.py
 """
 
+from importlib.resources import path
 import json
 import math
 import os
@@ -22,7 +23,7 @@ import tkinter.font as tkfont
 from dataclasses import dataclass, asdict
 from datetime import date, datetime, timedelta
 from tkinter import ttk, filedialog, messagebox
-
+from PIL import Image, ImageOps
 import customtkinter as ctk
 
 SAVE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "events.json")
@@ -68,6 +69,7 @@ class Event:
     timeline: str = ""
     description: str = ""
     color: str = "Blue"
+    photo: str = ""
 
     @property
     def day(self) -> str:
@@ -87,15 +89,36 @@ class Event:
 # --------------------------------------------------------------------------- #
 #  Event dialog (create / edit)
 # --------------------------------------------------------------------------- #
+class PhotoWindow(ctk.CTkToplevel):
+    """Small pop-up showing a thumbnail of a photo."""
+
+    def __init__(self, master, path):
+        super().__init__(master)
+        self.title("Photo preview")
+        self.transient(master)
+        self.resizable(False, False)
+        try:
+            with Image.open(path) as original:
+                img = ImageOps.exif_transpose(original)   # honour phone-camera rotation
+                img.thumbnail((400, 400))                 # shrink in place, keeps aspect ratio
+                # Keep a reference on self, or the image is garbage-collected and vanishes
+                self._thumb = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+            ctk.CTkLabel(self, text="", image=self._thumb).pack(padx=15, pady=(15, 5))
+            ctk.CTkLabel(self, text=os.path.basename(path),
+                         text_color="gray60").pack(pady=(0, 10))
+        except OSError:
+            # File moved/deleted, or not a valid image
+            ctk.CTkLabel(self, text="Could not open this image.").pack(padx=30, pady=30)
+
 class EventDialog(ctk.CTkToplevel):
     def __init__(self, master, on_save, on_delete=None, event=None, default_day=None):
         super().__init__(master)
         self.on_save = on_save
         self.on_delete = on_delete
         self.event = event
-
+        self.photo_path = event.photo if event else ""
         self.title("Edit Event" if event else "New Event")
-        self.geometry("380x500")
+        self.geometry("380x620")
         self.resizable(False, False)
         self.transient(master)
         self.columnconfigure(0, weight=1)
@@ -126,13 +149,27 @@ class EventDialog(ctk.CTkToplevel):
         self.color_menu = ctk.CTkOptionMenu(self, values=list(COLORS))
         self.color_menu.grid(row=11, columnspan=2, **pad)
 
+        # --- Photo chooser ---
+        ctk.CTkLabel(self, text="Photo").grid(row=12, column=0, pady=(12, 2), sticky="w", padx=20)
+        photo_row = ctk.CTkFrame(self, fg_color="transparent")
+        photo_row.grid(row=13, columnspan=2, sticky="ew", padx=20)
+        photo_row.columnconfigure(1, weight=1)
+        ctk.CTkButton(photo_row, text="Choose photo...", width=120,
+              command=self._choose_photo).grid(row=0, column=0)
+        self.photo_label = ctk.CTkLabel(photo_row, text="", anchor="w", text_color="gray60")
+        self.photo_label.grid(row=0, column=1, padx=8, sticky="ew")
+        ctk.CTkButton(photo_row, text="View", width=120, fg_color="gray40", hover_color="gray30",
+              command=self._view_photo).grid(row=0, column=2)
+                                        
+
+
         btns = ctk.CTkFrame(self, fg_color="transparent")
-        btns.grid(row=12, column=0, pady=18, padx=20, sticky="ew")
+        btns.grid(row=14, columnspan=2, pady=18, padx=20, sticky="ew")
         btns.columnconfigure((0, 1, 2), weight=1)
 
         ctk.CTkButton(btns, text="Save", command=self._save).grid(row=0, column=0, padx=3, sticky="ew")
         ctk.CTkButton(btns, text="Cancel", fg_color="gray40", hover_color="gray30",
-                      command=self.destroy).grid(row=0, column=1, padx=3, sticky="ew")
+                      command=self.destroy).grid(row=0, column=2, padx=3, sticky="ew")
         if event:
             ctk.CTkButton(btns, text="Delete", fg_color="#c0392b", hover_color="#962d22",
                           command=self._delete).grid(row=0, column=2, padx=3, sticky="ew")
@@ -145,6 +182,7 @@ class EventDialog(ctk.CTkToplevel):
             self.timeline_entry.insert(0, event.timeline)
             self.desc_box.insert("1.0", event.description)
             self.color_menu.set(event.color)
+            self._update_photo_label()
         else:
             default_date = (default_day or date.today()).strftime(DATE_FMT)
             self.from_date_entry.insert(0, default_date)
@@ -153,6 +191,30 @@ class EventDialog(ctk.CTkToplevel):
         self.bind("<Return>", lambda e: self._save() if e.widget is not self.desc_box._textbox else None)
         self.bind("<Escape>", lambda e: self.destroy())
         self.after(150, self._focus)
+
+
+
+    def _choose_photo(self):
+        """Open the Windows file browser, remember the choice, and show a thumbnail."""
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="Select a photo",
+            filetypes=[("Images", "*.jpg *.jpeg *.png *.gif *.bmp *.webp"), ("All files", "*.*")],
+        )
+        if not path:
+            return                      # user cancelled
+        self.photo_path = path
+        self._update_photo_label()
+        PhotoWindow(self, path)         # parent is the dialog, so it works despite grab_set()
+
+    def _view_photo(self):
+        if self.photo_path:
+            PhotoWindow(self, self.photo_path)
+
+    def _update_photo_label(self):
+        self.photo_label.configure(text=os.path.basename(self.photo_path))
+
+
 
     def _focus(self):
         # grab_set must wait until the window is visible (avoids errors on Linux)
@@ -195,6 +257,7 @@ class EventDialog(ctk.CTkToplevel):
             self.timeline_entry.get().strip(),
             self.desc_box.get("1.0", "end").strip(),
             self.color_menu.get(),
+            self.photo_path,                 # <-- new last argument
         )
         self.destroy()
 
@@ -202,6 +265,7 @@ class EventDialog(ctk.CTkToplevel):
         if messagebox.askyesno("Delete event", f"Delete '{self.event.title}'?", parent=self):
             self.on_delete(self.event)
             self.destroy()
+
 
 
 # --------------------------------------------------------------------------- #
@@ -530,7 +594,7 @@ class TimelineApp(ctk.CTk):
         EventDialog(self, on_save=self._save_event, on_delete=self._delete_event,
                     event=event, default_day=default_day)
 
-    def _save_event(self, existing, title, from_day, to_day, timeline, description, color):
+    def _save_event(self, existing, title, from_day, to_day, timeline, description, color, photo):
         timeline = timeline or self.current_timeline
         if existing:
             existing.title = title
@@ -539,9 +603,10 @@ class TimelineApp(ctk.CTk):
             existing.timeline = timeline
             existing.description = description
             existing.color = color
+            existing.photo = photo
         else:
             new_id = max((e.id for e in self._all_events), default=0) + 1
-            self._all_events.append(Event(new_id, title, from_day, to_day, timeline, description, color))
+            self._all_events.append(Event(new_id, title, from_day, to_day, timeline, description, color, photo=photo))
         self.current_timeline = timeline
         self.events = [e for e in self._all_events if e.timeline == self.current_timeline]
         self._refresh_timeline_combo()
