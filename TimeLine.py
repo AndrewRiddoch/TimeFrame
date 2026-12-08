@@ -20,7 +20,7 @@ import math
 import os
 import tkinter as tk
 import tkinter.font as tkfont
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from datetime import date, datetime, timedelta
 from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageOps
@@ -69,7 +69,9 @@ class Event:
     timeline: str = ""
     description: str = ""
     color: str = "Blue"
-    photo: str = ""
+    photo: list[str] = field(default_factory=list)   # full paths to the chosen images
+
+    #A list can't be a plain default value in a dataclass, so field(default_factory=list) gives each event its own empty list.
 
     @property
     def day(self) -> str:
@@ -85,30 +87,114 @@ class Event:
             return self.from_day
         return f"{self.from_day} → {self.to_day}"
 
-
 # --------------------------------------------------------------------------- #
 #  Event dialog (create / edit)
 # --------------------------------------------------------------------------- #
-class PhotoWindow(ctk.CTkToplevel):
-    """Small pop-up showing a thumbnail of a photo."""
+class PhotoPreview(ctk.CTkToplevel):
+    """Larger preview opened by clicking a gallery thumbnail."""
 
     def __init__(self, master, path):
         super().__init__(master)
-        self.title("Photo preview")
+        self.title(os.path.basename(path))
         self.transient(master)
         self.resizable(False, False)
+        self.protocol("WM_DELETE_WINDOW", self._close)
+
+        try:
+            with Image.open(path) as original:
+                img = ImageOps.exif_transpose(original)
+                img.thumbnail((1000, 800))
+                self._preview = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+            self.geometry(f"{img.width + 30}x{img.height + 30}")
+            ctk.CTkLabel(self, text="", image=self._preview).pack(padx=15, pady=15)
+        except OSError:
+            ctk.CTkLabel(self, text="Could not open this image.").pack(padx=30, pady=30)
+
+        self.after(150, self.grab_set)
+
+    def _close(self):
+        self.destroy()
+        if self.master.winfo_exists():
+            self.master.grab_set()
+
+
+class PhotoGallery(ctk.CTkToplevel):
+    """Scrollable grid of photo thumbnails, with a Remove button under each."""
+    COLS = 4
+    THUMB = 140   # max thumbnail size in pixels
+
+    def __init__(self, master, paths, on_remove=None):
+        super().__init__(master)
+        self.title("Photos - click a thumbnail to enlarge")
+        self.geometry("720x500")
+        self.transient(master)
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        self.paths = list(paths)
+        self.on_remove = on_remove       # called with the path when a photo is removed
+        self._thumbs = []                # keep references, or the images vanish
+
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(0, weight=1)
+        self.scroll = ctk.CTkScrollableFrame(self)
+        self.scroll.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
+        for col in range(self.COLS):
+            self.scroll.columnconfigure(col, weight=1)
+        self._populate()
+        self.after(150, self.grab_set)
+
+    def _make_thumb(self, path):
+        """Return a CTkImage thumbnail, or None if the file can't be opened."""
         try:
             with Image.open(path) as original:
                 img = ImageOps.exif_transpose(original)   # honour phone-camera rotation
-                img.thumbnail((400, 400))                 # shrink in place, keeps aspect ratio
-                # Keep a reference on self, or the image is garbage-collected and vanishes
-                self._thumb = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
-            ctk.CTkLabel(self, text="", image=self._thumb).pack(padx=15, pady=(15, 5))
-            ctk.CTkLabel(self, text=os.path.basename(path),
-                         text_color="gray60").pack(pady=(0, 10))
+                img.thumbnail((self.THUMB, self.THUMB))   # keeps aspect ratio
+                return ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
         except OSError:
-            # File moved/deleted, or not a valid image
-            ctk.CTkLabel(self, text="Could not open this image.").pack(padx=30, pady=30)
+            return None
+
+    def _populate(self):
+        """(Re)build the grid from self.paths."""
+        for w in self.scroll.winfo_children():
+            w.destroy()
+        self._thumbs.clear()
+
+        if not self.paths:
+            ctk.CTkLabel(self.scroll, text="No photos yet.").grid(row=0, column=0, pady=40)
+            return
+
+        for i, path in enumerate(self.paths):
+            cell = ctk.CTkFrame(self.scroll)
+            cell.grid(row=i // self.COLS, column=i % self.COLS, padx=6, pady=6, sticky="n")
+
+            thumb = self._make_thumb(path)
+            if thumb:
+                self._thumbs.append(thumb)
+                image_label = ctk.CTkLabel(cell, text="", image=thumb)
+                image_label.pack(padx=6, pady=(6, 2))
+                image_label.bind("<Button-1>", lambda _event, p=path: PhotoPreview(self, p))
+            else:
+                ctk.CTkLabel(cell, text="Missing or\nunreadable file", width=self.THUMB,
+                             height=self.THUMB, text_color="gray60").pack(padx=6, pady=(6, 2))
+
+            # Shorten long filenames so cells stay the same width
+            name = os.path.basename(path)
+            ctk.CTkLabel(cell, text=name if len(name) <= 20 else name[:17] + "...",
+                         text_color="gray60").pack()
+            ctk.CTkButton(cell, text="Remove", width=70, height=24,
+                          fg_color="gray40", hover_color="#962d22",
+                          command=lambda p=path: self._remove(p)).pack(pady=(2, 8))
+
+    def _remove(self, path):
+        self.paths.remove(path)
+        if self.on_remove:
+            self.on_remove(path)   # tell the dialog so it updates its own list
+        self._populate()
+
+    def _close(self):
+        self.destroy()
+        if self.master.winfo_exists():
+            self.master.grab_set()
+
 
 class EventDialog(ctk.CTkToplevel):
     def __init__(self, master, on_save, on_delete=None, event=None, default_day=None):
@@ -116,7 +202,7 @@ class EventDialog(ctk.CTkToplevel):
         self.on_save = on_save
         self.on_delete = on_delete
         self.event = event
-        self.photo_path = event.photo if event else ""
+        self.photo_paths = list(event.photo) if event else []
         self.title("Edit Event" if event else "New Event")
         self.geometry("380x620")
         self.resizable(False, False)
@@ -154,12 +240,13 @@ class EventDialog(ctk.CTkToplevel):
         photo_row = ctk.CTkFrame(self, fg_color="transparent")
         photo_row.grid(row=13, columnspan=2, sticky="ew", padx=20)
         photo_row.columnconfigure(1, weight=1)
-        ctk.CTkButton(photo_row, text="Choose photo...", width=120,
+        ctk.CTkButton(photo_row, text="Add photos...", width=120,
               command=self._choose_photo).grid(row=0, column=0)
         self.photo_label = ctk.CTkLabel(photo_row, text="", anchor="w", text_color="gray60")
         self.photo_label.grid(row=0, column=1, padx=8, sticky="ew")
-        ctk.CTkButton(photo_row, text="View", width=120, fg_color="gray40", hover_color="gray30",
+        ctk.CTkButton(photo_row, text="View photos", width=100, fg_color="gray40", hover_color="gray30",
               command=self._view_photo).grid(row=0, column=2)
+        self._update_photo_label()
                                         
 
 
@@ -195,24 +282,34 @@ class EventDialog(ctk.CTkToplevel):
 
 
     def _choose_photo(self):
-        """Open the Windows file browser, remember the choice, and show a thumbnail."""
-        path = filedialog.askopenfilename(
+        """Select photos and open their thumbnail gallery."""
+        paths = filedialog.askopenfilenames(
             parent=self,
-            title="Select a photo",
+            title="Select photos",
             filetypes=[("Images", "*.jpg *.jpeg *.png *.gif *.bmp *.webp"), ("All files", "*.*")],
         )
-        if not path:
-            return                      # user cancelled
-        self.photo_path = path
+        if not paths:
+            return
+        for path in paths:
+            if path not in self.photo_paths:
+                self.photo_paths.append(path)
         self._update_photo_label()
-        PhotoWindow(self, path)         # parent is the dialog, so it works despite grab_set()
+        self._view_photo()
 
     def _view_photo(self):
-        if self.photo_path:
-            PhotoWindow(self, self.photo_path)
+        PhotoGallery(self, self.photo_paths, on_remove=self._remove_photo)
+
+    def _remove_photo(self, path):
+        self.photo_paths.remove(path)
+        self._update_photo_label()
 
     def _update_photo_label(self):
-        self.photo_label.configure(text=os.path.basename(self.photo_path))
+        count = len(self.photo_paths)
+        if count == 1:
+            label = os.path.basename(self.photo_paths[0])
+        else:
+            label = f"{count} photos selected" if count else "No photos selected"
+        self.photo_label.configure(text=label)
 
 
 
@@ -257,7 +354,7 @@ class EventDialog(ctk.CTkToplevel):
             self.timeline_entry.get().strip(),
             self.desc_box.get("1.0", "end").strip(),
             self.color_menu.get(),
-            self.photo_path,                 # <-- new last argument
+            self.photo_paths.copy(),
         )
         self.destroy()
 
@@ -594,7 +691,7 @@ class TimelineApp(ctk.CTk):
         EventDialog(self, on_save=self._save_event, on_delete=self._delete_event,
                     event=event, default_day=default_day)
 
-    def _save_event(self, existing, title, from_day, to_day, timeline, description, color, photo):
+    def _save_event(self, existing, title, from_day, to_day, timeline, description, color, photos):
         timeline = timeline or self.current_timeline
         if existing:
             existing.title = title
@@ -603,10 +700,11 @@ class TimelineApp(ctk.CTk):
             existing.timeline = timeline
             existing.description = description
             existing.color = color
-            existing.photo = photo
+            existing.photo = list(photos)
         else:
             new_id = max((e.id for e in self._all_events), default=0) + 1
-            self._all_events.append(Event(new_id, title, from_day, to_day, timeline, description, color, photo=photo))
+            self._all_events.append(Event(new_id, title, from_day, to_day, timeline, description, color,
+                                         photo=list(photos)))
         self.current_timeline = timeline
         self.events = [e for e in self._all_events if e.timeline == self.current_timeline]
         self._refresh_timeline_combo()
@@ -626,14 +724,30 @@ class TimelineApp(ctk.CTk):
                 json.dump([asdict(e) for e in self._all_events], f, indent=2)
         except OSError as exc:
             messagebox.showerror("Save failed", str(exc))
-
     def _load(self):
-        if os.path.exists(SAVE_FILE):
-            try:
-                with open(SAVE_FILE, encoding="utf-8") as f:
-                    self._all_events = [Event(**item) for item in json.load(f)]
-            except (OSError, ValueError, TypeError):
-                self._all_events = []
+        try:
+            with open(SAVE_FILE, encoding="utf-8") as f:
+                items = json.load(f)
+
+            self._all_events = []
+            for item in items:
+                photos = item.pop("photos", None)
+                photo = item.get("photo")
+                if not photo and photos is not None:
+                    photo = photos
+                if isinstance(photo, str):
+                    photo = [photo] if photo else []
+                if photo is None:
+                    photo = []
+                if not isinstance(photo, list) or not all(isinstance(path, str) for path in photo):
+                    raise TypeError("Event photo paths must be strings.")
+                item["photo"] = photo
+                self._all_events.append(Event(**item))
+        except FileNotFoundError:
+            self._all_events = []
+        except (OSError, ValueError, TypeError) as exc:
+            messagebox.showerror("Load failed", str(exc))
+            self._all_events = []
 
         for event in self._all_events:
             if not event.timeline:
@@ -646,7 +760,6 @@ class TimelineApp(ctk.CTk):
             self.current_timeline = timeline_values[0] if timeline_values else "Default"
 
         self.events = [e for e in self._all_events if e.timeline == self.current_timeline]
-
 
 if __name__ == "__main__":
     ctk.set_appearance_mode("System")      # "Dark", "Light" or "System"
